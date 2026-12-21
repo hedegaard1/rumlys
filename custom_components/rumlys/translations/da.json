@@ -204,6 +204,14 @@
       }
     },
     "switch": {
+      "pause": {
+        "name": "Rumlys pause",
+        "state_attributes": {
+          "slutter": {
+            "name": "Slår selv fra"
+          }
+        }
+      },
       "hold": {
         "name": "Hold lys",
         "state_attributes": {

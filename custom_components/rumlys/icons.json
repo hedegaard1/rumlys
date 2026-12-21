@@ -23,6 +23,12 @@
       }
     },
     "switch": {
+      "pause": {
+        "default": "mdi:play-circle-outline",
+        "state": {
+          "on": "mdi:pause-circle"
+        }
+      },
       "hold": {
         "default": "mdi:lightbulb-on-outline",
         "state": {

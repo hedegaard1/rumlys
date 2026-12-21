@@ -76,6 +76,11 @@ button { font: inherit; color: inherit; }
   border-bottom: 1px solid var(--app-header-border-bottom, var(--rl-linje)); }
 .bjaelke .titel { font-size: 20px; font-weight: 500; margin-left: 8px; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .indhold { max-width: 920px; margin: 0 auto; padding: 16px 16px 120px; }
+.pausebjaelke { position: sticky; top: 56px; z-index: 3; display: flex; align-items: center; gap: 10px; padding: 10px 16px;
+  background: var(--warning-color, #ff9800); color: var(--text-primary-color, #fff); font-weight: 600; }
+.pausebjaelke[hidden] { display: none; }
+.pausebjaelke .tx { flex: 1; min-width: 0; }
+.pausebjaelke .knap { background: rgba(0, 0, 0, .18); color: inherit; }
 .knap { border: 0; border-radius: 999px; padding: 9px 16px; cursor: pointer; display: inline-flex; gap: 6px; align-items: center; font-weight: 500; font-size: 14px; background: var(--rl-flade2); }
 .knap.p { background: var(--rl-p); color: var(--rl-paa-p); }
 .knap.t { background: transparent; color: var(--rl-p); padding: 9px 8px; }
@@ -1239,9 +1244,35 @@ class RumlysPanel extends HTMLElement {
         : this._menuknap,
       h("div", { class: "titel" }, titel || this.t("titel"))
     );
-    rod.append(h("style", {}, STIL), bjaelke, h("div", { class: "indhold" }, indhold));
+    // Et dødt hus må ikke kunne gå ubemærket hen: står Rumlys på pause, siger siden det øverst.
+    this._pausebjaelke = h(
+      "div",
+      { class: "pausebjaelke", hidden: true },
+      ikon("mdi:pause-circle"),
+      h("span", { class: "tx" }, this.t("pause_aktiv")),
+      h("button", { class: "knap", type: "button", onclick: () => this._slipPause() }, this.t("pause_slip"))
+    );
+    rod.append(h("style", {}, STIL), bjaelke, this._pausebjaelke, h("div", { class: "indhold" }, indhold));
+    this._opdaterPause();
     // En besked overlever, at siden tegnes igen — fx når rummet hentes på ny lige efter «Gem rum».
     if (this._besked) rod.append(this._besked);
+  }
+
+  // Pausens kontakt findes ved sin nøgle, ikke sit id — så bjælken følger med, hvis nogen omdøber den.
+  _pauseEntitet() {
+    const entiteter = (this._hass && this._hass.entities) || {};
+    const fundet = Object.values(entiteter).find((e) => e.platform === "rumlys" && e.translation_key === "pause");
+    return fundet ? fundet.entity_id : "switch.rumlys_pause";
+  }
+
+  _opdaterPause() {
+    if (!this._pausebjaelke || !this._hass) return;
+    const st = this._hass.states[this._pauseEntitet()];
+    this._pausebjaelke.hidden = !(st && st.state === "on");
+  }
+
+  _slipPause() {
+    this._hass.callService("switch", "turn_off", { entity_id: this._pauseEntitet() });
   }
 
   _tilbage() {
@@ -1289,6 +1320,7 @@ class RumlysPanel extends HTMLElement {
 
   _opdaterLevende() {
     if (!this._hass) return;
+    this._opdaterPause();
     this._levende.forEach((fn) => fn(this._hass));
   }
 

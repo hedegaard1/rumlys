@@ -204,6 +204,14 @@
       }
     },
     "switch": {
+      "pause": {
+        "name": "Rumlys pause",
+        "state_attributes": {
+          "slutter": {
+            "name": "Turns off by itself"
+          }
+        }
+      },
       "hold": {
         "name": "Keep light on",
         "state_attributes": {

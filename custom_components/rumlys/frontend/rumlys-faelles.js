@@ -9,7 +9,7 @@
 // relativt, så Rumlys' egne ikoner også virker på testsiden og i node-testen.
 import "./ikoner/rumlys-ikoner.js";
 
-export const VERSION = "0.16.2";
+export const VERSION = "0.17.0";
 // Mappen, filen selv ligger i — i Home Assistant med versionen i stien, på testsiden repoets egen.
 export const FILER = new URL("./", import.meta.url).href;
 // Scenerne ligger i Rumlys selv. I Home Assistant har de en fast adresse uden version, så et kort,
@@ -44,6 +44,8 @@ const TEKSTER = {
     ingen_rum: "Der er ingen rum endnu. Opret det første med «Nyt rum».",
     ikke_sat_op: "Rumlys er ikke sat op. Tilføj integrationen under Enheder og tjenester.",
     kan_ikke_hentes: "Rummet kunne ikke hentes.",
+    pause_aktiv: "Rumlys er sat på pause — intet lys styres i noget rum",
+    pause_slip: "Slip pausen",
     kan_ikke_gemmes: "Rummet kunne ikke gemmes: {fejl}",
     lampe_1: "1 lampe",
     lamper_n: "{n} lamper",
@@ -258,6 +260,9 @@ const TEKSTER = {
     h_hold_til: "Hold lys slået til",
     h_hold_fra: "Hold lys slået fra",
     h_hold_udloebet: "Hold lys er udløbet",
+    h_pause: "Rumlys sat på pause",
+    h_genoptaget: "Pausen er sluppet: lyset taget, som det stod",
+    h_ikke_sendt_pause: "En kommando blev ikke sendt, fordi Rumlys er på pause",
     h_tidsrum: "Nyt tidsrum: {navn}",
     h_tidsrum_slut: "Tidsrummet sluttede: lyset for «Hele døgnet»",
     vaelg_lys: "Vælg lys",
@@ -354,6 +359,8 @@ const TEKSTER = {
     ingen_rum: "There are no rooms yet. Create the first with «New room».",
     ikke_sat_op: "Rumlys is not set up. Add the integration under Devices & services.",
     kan_ikke_hentes: "The room could not be loaded.",
+    pause_aktiv: "Rumlys is paused — no light is controlled in any room",
+    pause_slip: "Resume",
     kan_ikke_gemmes: "The room could not be saved: {fejl}",
     lampe_1: "1 light",
     lamper_n: "{n} lights",
@@ -568,6 +575,9 @@ const TEKSTER = {
     h_hold_til: "Keep light on turned on",
     h_hold_fra: "Keep light on turned off",
     h_hold_udloebet: "Keep light on ran out",
+    h_pause: "Rumlys paused",
+    h_genoptaget: "Pause released: light taken as it was",
+    h_ikke_sendt_pause: "A command was not sent because Rumlys is paused",
     h_tidsrum: "New period: {navn}",
     h_tidsrum_slut: "The period ended: the light for «All day»",
     vaelg_lys: "Choose light",

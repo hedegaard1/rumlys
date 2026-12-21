@@ -125,6 +125,7 @@ from . import scener
 from homeassistant.helpers.start import async_at_started
 
 from .omraade import kan_trappes, lamper_og_sensorer, omraadets_navn
+from .pause import hent_pause
 
 UKENDT = (STATE_UNAVAILABLE, STATE_UNKNOWN)
 
@@ -349,16 +350,68 @@ class Automatik:
     def start(self) -> None:
         self._aktivt = self.aktivt_tidsrum()
         self.bevaegelse = self.sensor_taendt()
-        self.synk()
+        # Genindlæses integrationen midt i en pause, står lyset, som pausen har efterladt det.
+        # Det er ikke noget at rette ind efter: genoptag() gør det, når pausen slipper.
+        if not self.rum.pause_aktiv:
+            self.synk()
 
     @callback
     def stop(self) -> None:
+        self._stop_timere()
+
+    @callback
+    def _stop_timere(self) -> None:
         for _, afmeld in self._timere.values():
             afmeld()
         self._timere.clear()
         if self._husk_senere is not None:
             self._husk_senere()
             self._husk_senere = None
+
+    @callback
+    def saet_paa_pause(self) -> None:
+        """Pausen er sat: ingen nedtælling løber, og intet lys bliver husket.
+
+        Tilstanden og tiderne bliver stående, som de er — det er genoptag(), der regner dem om.
+        Et husk, der venter, droppes: de fire sekunder kunne ellers falde midt i et alarmblink og
+        gemme rødt og blåt som rummets lys.
+        """
+        self._stop_timere()
+
+    @callback
+    def genoptag(self) -> None:
+        """Pausen er sluppet: tag lyset, som det står nu, som udgangspunkt.
+
+        Det er ikke et tryk. Intet logges som «valgt», intet lys huskes, og der sendes ingen
+        kommando — lyset står præcis, som det blev efterladt. Kun tilstanden og nedtællingerne
+        rettes ind, regnet fra nu, så en tid, der løb ud under pausen, ikke slukker lyset i samme
+        øjeblik, pausen slipper.
+
+        - Slukket lys: automatikken er slukket, også et hold.
+        - Tændt lys, som automatikken allerede havde: den beholder sin kilde.
+        - Tændt lys, den ikke havde: sensoren ejer det, hvis den ser nogen, ellers er det valgt
+          lys med «valgt lys slukker efter» — som ved en genstart (se synk()).
+        """
+        self.bevaegelse = self.sensor_taendt()
+        taendt = self.lys_status()
+        if taendt is None:
+            self.opdater()
+            return
+        if not taendt:
+            self.nulstil()
+            return
+        nu = dt_util.utcnow()
+        if self.hold_slutter is not None and self.hold_slutter <= nu:
+            self.hold_slutter = None
+        if self.kilde is None:
+            self.kilde = BEVAEGELSE if self.bevaegelse else HAAND
+        if self.hold_slutter is not None or self.bevaegelse:
+            self.slukker = None
+        else:
+            self.slukker = self.frist(self.kilde)
+        if self.senest is not None and self.senest <= nu:
+            self.senest = self.senest_frist()
+        self.opdater()
 
     def til_lagring(self) -> dict[str, Any]:
         return {
@@ -380,6 +433,8 @@ class Automatik:
     def hold_til(self, lamper: list[str] | None = None) -> None:
         """Hold lyset tændt i hold-tiden. Holdet gælder hele automatikken — den har én tilstand —
         men er lyset slukket, tændes kun `lamper`, når det kommer fra et kort for nogle af dem."""
+        if self.rum.pause_aktiv:
+            return
         self.hold_slutter = dt_util.utcnow() + timedelta(hours=self.indstillinger[HOLD_TID])
         self.slukker = None
         if self.kilde is None:
@@ -460,7 +515,7 @@ class Automatik:
         Kun når ingen har valgt noget, og lamperne kan ses og er slukkede. Er lyset tændt, har
         `synk()` allerede rettet tilstanden ind efter det.
         """
-        if self.hold_slutter is not None or self.kilde is not None:
+        if self.hold_slutter is not None or self.kilde is not None or self.rum.pause_aktiv:
             return
         if not self.sensorer or not self.sensor_taendt():
             return
@@ -590,7 +645,8 @@ class Automatik:
         self._aktivt = tidsrum
         self.husket = None
         self.rum._log("tidsrum", navn=self._navn_paa(tidsrum), automatik=self.id)
-        if self.kilde == BEVAEGELSE and self.hold_slutter is None:
+        # Under en pause skifter tidsrummet stadig — men lyset røres ikke.
+        if self.kilde == BEVAEGELSE and self.hold_slutter is None and not self.rum.pause_aktiv:
             self.rum._anvend(
                 tidsrum[CONF_LYS] if tidsrum else self.standard, self._sidst_taendt or self.foelger
             )
@@ -628,6 +684,11 @@ class Automatik:
             self.senest = None
         elif self.senest is None:
             self.senest = self.senest_frist()
+        if self.rum.pause_aktiv:
+            # Under en pause starter ingen nedtælling og ingen løber ud. Se genoptag().
+            self._stop_timere()
+            self.rum._opdater()
+            return
         self._timer("slukker", self.slukker, self._slukketid)
         self._timer("hold", self.hold_slutter, self._hold_udloebet)
         self._timer("senest", self.senest, self._senest_udloebet)
@@ -780,6 +841,15 @@ class Rum:
         # på den melding smider automatikkens kilde væk. Målt på Alrum 20-09-2026: lampen gik
         # off og on igen inden for 0,75 sekund ved opstart, og rummet mistede sin «bevægelse».
         self._oppe = False
+        # Husets ene pause. Se pause.py.
+        self._pause = hent_pause(hass)
+        # Lige efter en pause melder lamperne stadig det, der skete i den: en Zigbee2MQTT-gruppe
+        # svarer først efter et par sekunder. Indtil da er en ændring på lyset ikke et tryk.
+        self._efterloeb: datetime | None = None
+
+    @property
+    def pause_aktiv(self) -> bool:
+        return self._pause.aktiv
 
     @property
     def navn(self) -> str:
@@ -862,9 +932,39 @@ class Rum:
     def _nu_er_vi_oppe(self, _hass: HomeAssistant | None = None) -> None:
         """Nu står lamperne rigtigt. Ret automatikkerne ind, og begynd at lytte for alvor."""
         self._oppe = True
+        if self.pause_aktiv:
+            # Genindlæst midt i en pause: genoptag() retter ind, når den slipper.
+            return
         for aut in self.automatik:
             aut.synk()
             aut.taend_hvis_set()
+
+    @callback
+    def _pause_skiftet(self, skiftet: bool) -> None:
+        """Pausen er gået til eller fra — eller dens sikring er sat forfra (`skiftet` falsk)."""
+        if not skiftet:
+            self._opdater()
+            return
+        if self.pause_aktiv:
+            # Alt, der er i gang, stopper: en knap midt i et dobbeltklik eller en dæmpning, og en
+            # blød tænding, Rumlys selv trapper. Ellers sendte de kommandoer ind i pausen.
+            for tryk in self._knaptryk.values():
+                tryk.stop()
+            self._knaptryk.clear()
+            for stands in list(self._trapper.values()):
+                stands()
+            self._trapper.clear()
+            self._efterloeb = None
+            for aut in self.automatik:
+                aut.saet_paa_pause()
+            self._log("pause")
+        else:
+            self._log("genoptaget")
+            self._efterloeb = dt_util.utcnow() + EKKO_VINDUE
+            if self._oppe:
+                for aut in self.automatik:
+                    aut.genoptag()
+        self._opdater()
 
     @callback
     def byt_entitet(self, gammelt: str, nyt: str) -> bool:
@@ -907,6 +1007,7 @@ class Rum:
                     )
                 )
             aut.start()
+        self._afmeld.append(self._pause.lyt(self._pause_skiftet))
         # Områdets lamper kan først læses, når tilstandene er der.
         #
         # De to kroge står sidst med vilje. Er Home Assistant allerede oppe — en genindlæsning
@@ -970,6 +1071,8 @@ class Rum:
     @callback
     def hold_til(self, lamper: list[str] | None = None) -> None:
         """Hold lyset tændt — i de automatikker, lamperne hører til. Uden valgte lamper: hele rummet."""
+        if self.pause_aktiv:
+            return
         for aut in self.automatikker_for(lamper):
             aut.hold_til(lamper)
 
@@ -981,6 +1084,9 @@ class Rum:
     @callback
     def _sensor_aendret(self, event: Event[EventStateChangedData]) -> None:
         """Sensoren melder til de automatikker, den hører til — og kun dem."""
+        if self.pause_aktiv:
+            # genoptag() læser sensoren, som den står, når pausen slipper.
+            return
         sensor = event.data["entity_id"]
         ny_tilstand = event.data["new_state"]
         udloeser = sensor if ny_tilstand is not None and ny_tilstand.state == STATE_ON else None
@@ -1046,6 +1152,9 @@ class Rum:
 
     @callback
     def _knap_aendret(self, event: Event[EventStateChangedData]) -> None:
+        if self.pause_aktiv:
+            # Under pausen rører Rumlys intet lys af nogen grund — heller ikke for en vægknap.
+            return
         ny = event.data["new_state"]
         gammel = event.data["old_state"]
         if ny is None or gammel is None or ny.state in UKENDT or gammel.state in UKENDT:
@@ -1144,6 +1253,8 @@ class Rum:
     @callback
     def tryk(self, lamper: list[str] | None = None) -> None:
         """Tænd lyset, eller sluk det igen. Lyser en af lamperne, slukker trykket dem alle."""
+        if self.pause_aktiv:
+            return
         maal = self.lamperne(lamper)
         if any(
             (tilstand := self.hass.states.get(entity_id)) is not None
@@ -1250,6 +1361,10 @@ class Rum:
         # «off», før integrationen har læst den. _nu_er_vi_oppe() retter ind, når alt står rigtigt.
         if not self._oppe:
             return
+        # Under en pause styrer en anden lyset, og intet af det, den gør, er et tryk. Det er
+        # hele pointen med pausen: et alarmblink satte sig ellers fast som «valgt lys».
+        if self.pause_aktiv:
+            return
         # Trapper Rumlys selv lampen lige nu, er alt hvad den melder vores egen gerning. En
         # daemper, der falder ud ved lav lysstyrke, maa ikke laeses som «slukket i haanden» -
         # og det gjorde den: maalt paa Alrum 20-09-2026, hvor foerste skridt paa 17 af 255
@@ -1264,6 +1379,13 @@ class Rum:
             if (aut := self.automatik_for(event.data["entity_id"])) is not None:
                 aut.synk()
             return
+        if self._efterloeb is not None:
+            if dt_util.utcnow() < self._efterloeb:
+                # Et sent svar fra lige før pausen slap. Det rettes ind efter, ikke regnet som tryk.
+                if (aut := self.automatik_for(event.data["entity_id"])) is not None:
+                    aut.genoptag()
+                return
+            self._efterloeb = None
         if ny.state != STATE_ON and gammel.state != STATE_ON:
             # En attribut på en slukket lampe. Den må ikke nulstille rummet, mens vores
             # egen tænd-kommando er undervejs.
@@ -1290,6 +1412,8 @@ class Rum:
     @callback
     def anvend_lys(self, lys: dict[str, Any], lamper: list[str] | None = None) -> None:
         """Nogen har valgt et lys til rummet — på kortet, i sidepanelet eller i en automatisering."""
+        if self.pause_aktiv:
+            return
         valgte = self.lamperne(lamper)
         self._anvend(lys, valgte)
         self.valgt_i_haanden(valgte)
@@ -1306,6 +1430,8 @@ class Rum:
 
         Et skridt i en vægknaps dæmpning sætter sin egen korte overgang og lader være med at
         regne sig for et valg — ellers ville hvert skridt logge og sætte nedtællingen forfra."""
+        if self.pause_aktiv:
+            return
         valgte = self.lamperne(lamper)
         if procent <= 0:
             self._kald("turn_off", {}, valgte)
@@ -1361,6 +1487,7 @@ class Rum:
         ]
         return {
             "tilstand": self.tilstand,
+            "pause": self.pause_aktiv,
             "slukker": self.slukker and self.slukker.isoformat(),
             "hold_slutter": self.hold_slutter and self.hold_slutter.isoformat(),
             "bevaegelse": self.bevaegelse,
@@ -1453,6 +1580,11 @@ class Rum:
         if kontekst is None:
             kontekst = Context()
             self._egne.append(kontekst.id)
+        if self.pause_aktiv:
+            # Sidste værn. Alle veje ind er lukket under en pause, men kommer en kommando alligevel
+            # hertil, sendes den ikke: under pausen ændrer Rumlys intet lys.
+            self._log("ikke_sendt_pause", tjeneste=tjeneste)
+            return kontekst
         self._sidste_kommando = dt_util.utcnow()
         data = dict(data)
         # Den bløde overgang hører til automatikken bag lamperne. Rammer kaldet flere automatikker,

@@ -122,9 +122,13 @@ export const hass = {
   entities: {
     "light.kontor_loftspots": { entity_id: "light.kontor_loftspots" },
     "light.kontor_bord_lysband": { entity_id: "light.kontor_bord_lysband", icon: "hue:lightstrip" },
+    // Pausen er omdøbt her med vilje: sidepanelet skal finde den på nøglen, ikke på id'et.
+    "switch.rumlys_pause_test": { entity_id: "switch.rumlys_pause_test", platform: "rumlys", translation_key: "pause" },
   },
   states: Object.assign(
     {
+      // ?pause=1 i adressen viser siden, mens Rumlys står på pause.
+      "switch.rumlys_pause_test": { state: new URLSearchParams(location.search).get("pause") ? "on" : "off", attributes: { slutter: null } },
       "light.kontor_loftspots": { state: "on", attributes: Object.assign({ friendly_name: "Kontor Loftspots", group_entities: [1, 2, 3, 4, 5, 6].map((i) => `light.kontor_spot_${i}`), supported_color_modes: ["color_temp", "xy"], supported_features: 44, min_color_temp_kelvin: 2000, max_color_temp_kelvin: 6535 }, hvid(3508, 255)) },
       "light.kontor_bord_lysband": { state: "on", attributes: { friendly_name: "Kontor Bord Lysbånd", icon: "hue:lightstrip", brightness: 200, color_mode: "xy", xy_color: [0.45, 0.25], rgb_color: [255, 110, 170], supported_color_modes: ["color_temp", "xy"], supported_features: 44 } },
       "light.entre_loftspots": { state: "on", attributes: Object.assign({ friendly_name: "Entre Loftspots" }, hvid(2700, 230)) },
@@ -158,6 +162,12 @@ export const hass = {
   },
   callService: async (domaene, tjeneste, data) => {
     console.log("callService", domaene, tjeneste, data);
+    if (domaene === "switch" && data.entity_id === "switch.rumlys_pause_test") {
+      hass.states = Object.assign({}, hass.states, {
+        "switch.rumlys_pause_test": { state: tjeneste === "turn_on" ? "on" : "off", attributes: { slutter: null } },
+      });
+      opdater();
+    }
     if (domaene === "switch" && data.entity_id === "switch.kontor_hold_lys") {
       const til = tjeneste === "turn_on";
       hass.states = Object.assign({}, hass.states, {

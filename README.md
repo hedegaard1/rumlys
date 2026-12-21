@@ -229,6 +229,23 @@ dem, så de bliver stående, når den får flere eller færre lamper:
 De tre `number.<rum>_*` uden nummer fandtes indtil 0.6.3. Tiderne hører til automatikken nu, og et rum med
 én automatik har dem som `…_automatik_1_…`.
 
+### Pause for hele Rumlys
+
+`switch.rumlys_pause` («Rumlys pause», fra 0.17.0) sætter alle rum på pause, også rum, der kommer
+til senere. Den er til scripts, der selv styrer lyset en kort tid, fx en alarm, der blinker med lyset
+og stiller det tilbage bagefter.
+
+- **Tændt:** Rumlys ændrer intet lys. Sensorer, vægknapper, kort og tjenester gør ingenting,
+  lysændringer, som andre laver, tæller ikke som tryk, og ingen nedtælling starter eller løber ud.
+- **Slukket:** hvert rum tager lyset, som det står, som udgangspunkt. Det er ikke et tryk, og lyset
+  ændres ikke i samme øjeblik. Nedtællingerne regnes fra nu. Lysmeldinger op til 10 sekunder efter
+  regnes heller ikke som tryk.
+- **Kan ikke blive hængende:** slået fra efter en genstart, og slår selv fra efter 30 minutter
+  (attributten `slutter`). Et nyt «tænd» starter de 30 minutter forfra.
+
+Sidepanelet viser en bjælke øverst, så længe pausen er tændt. Slå pausen fra, når lyset er stillet
+tilbage, ikke før.
+
 ## Tjenester
 
 | Tjeneste | Hvad |
